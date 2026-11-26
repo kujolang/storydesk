@@ -1,9 +1,9 @@
-from src.common import get, parse_object, safe_id, safe_cursor
+from src.common import get, safe_id, safe_cursor, read_json_object, has_symlink_entry
 from src.storage_adapter import storage_list_records
 
 func safe_checkpoint(path) {
     if path == "" { return "packet generation requires --checkpoint" }
-    if file_exists(path) && (path_is_symlink(path) || !path_is_file(path)) { return "packet checkpoint must be a regular non-symlink file" }
+    if has_symlink_entry(path) || (file_exists(path) && !path_is_file(path)) { return "packet checkpoint must be a regular non-symlink file" }
     return ""
 }
 
@@ -13,7 +13,7 @@ export func generate_packet(adapter, state, kind, checkpoint_path, resume, page_
     if resume {
         if !path_is_file(checkpoint_path) { return {"ok": false, "code": "checkpoint_not_found", "error": "--resume requires an existing checkpoint"} }
         if file_size(checkpoint_path) > 67108864 { return {"ok": false, "code": "checkpoint_too_large", "error": "packet checkpoint exceeds 64 MiB"} }
-        parsed := parse_object(read_file(checkpoint_path), "packet checkpoint"); if !parsed["ok"] { return parsed }; checkpoint := parsed["value"]
+        parsed := read_json_object(checkpoint_path, 67108864, "packet checkpoint"); if !parsed["ok"] { return parsed }; checkpoint := parsed["value"]
         if get(checkpoint, "schema_version", "") != "1.0.0" || get(checkpoint, "state", "") != state || get(checkpoint, "storage_adapter", "") != adapter || get(checkpoint, "type", "") != kind { return {"ok": false, "code": "checkpoint_mismatch", "error": "packet checkpoint does not match this state, adapter, or filter"} }
         records = get(checkpoint, "records", []); warnings = get(checkpoint, "warnings", []); after = get(checkpoint, "after", ""); pages = get(checkpoint, "pages", 0)
         if type(records) != "array" || type(warnings) != "array" || type(pages) != "int" || pages < 0 || type(get(checkpoint, "complete", null)) != "bool" || type(after) != "string" || (after != "" && !safe_id(after)) { return {"ok": false, "code": "checkpoint_invalid", "error": "packet checkpoint has an invalid shape"} }

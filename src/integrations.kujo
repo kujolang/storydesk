@@ -1,4 +1,4 @@
-from src.common import get, has, parse_object, safe_id, valid_timestamp, find_sensitive_key, timestamp_order_key
+from src.common import get, has, safe_id, valid_timestamp, find_sensitive_key, timestamp_order_key, read_json_object
 
 func require_adapter_text(value, key) {
     field := get(value, key, "")
@@ -10,7 +10,7 @@ export func validate_adapter_fixture(kind, path) {
     if !has(["identity", "scheduling"], kind) { return {"ok": false, "code": "unknown_adapter_kind", "error": "adapter kind must be identity or scheduling"} }
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "input_not_found", "error": "adapter fixture must be a regular non-symlink file"} }
     if file_size(path) > 1048576 { return {"ok": false, "code": "input_too_large", "error": "adapter fixture exceeds 1 MiB"} }
-    parsed := parse_object(read_file(path), kind + " adapter fixture"); if !parsed["ok"] { return parsed }; value := parsed["value"]
+    parsed := read_json_object(path, 1048576, kind + " adapter fixture"); if !parsed["ok"] { return parsed }; value := parsed["value"]
     sensitive := find_sensitive_key(value, ""); if sensitive != "" { return {"ok": false, "code": "secret_rejected", "error": "adapter fixture contains a sensitive field: " + sensitive} }
     if get(value, "schema_version", "") != "1.0.0" || get(value, "adapter_kind", "") != kind { return {"ok": false, "code": "adapter_contract", "error": "adapter fixture schema or kind is incompatible"} }
     error := require_adapter_text(value, "adapter_id"); if error != "" { return {"ok": false, "code": "adapter_contract", "error": error} }

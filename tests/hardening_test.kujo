@@ -2,7 +2,7 @@ from tests.cleanup import cleanup_family
 from src.core import dispatch
 from src.args import parse_args
 from src.common import bounded_int, valid_date, valid_timestamp, timestamp_order_key
-from src.storage_adapter import storage_initialize, storage_save_new
+from src.storage_adapter import storage_initialize, storage_save_new, storage_list_records, storage_load_record
 
 mut passed := 0; mut failed := 0
 func check(ok, label) { if ok { passed = passed + 1 } else { failed = failed + 1; eprint("FAIL: " + label) } }
@@ -44,6 +44,19 @@ corrupt := root + "-corrupt"; dispatch("init", opts(["--state", corrupt, "--stor
 db := db_connect("sqlite", corrupt + "/storydesk.sqlite")
 for id in ["idea-corrupt-a", "idea-corrupt-b"] { db_execute(db, "INSERT INTO records (id, record_type, created_at, document, checksum) VALUES (?, ?, ?, ?, ?)", [id, "idea", "2026-09-22T12:00:00Z", "{", "bad"]) }
 db_close(db)
+drift_path := root + "-sqlite-integrity"
+check(storage_initialize("sqlite",drift_path,{"tool":"storydesk","contract_version":"1.0.0","storage_adapter":"sqlite"})["ok"], "SQLite integrity fixture initialized")
+drift_db := db_connect("sqlite", drift_path + "/storydesk.sqlite")
+drift_document := to_json({"id":"idea-checksum-drift","record_type":"idea"})
+type_document := to_json({"id":"idea-type-drift","record_type":"campaign"})
+db_execute(drift_db, "INSERT INTO records (id, record_type, created_at, document, checksum) VALUES (?, ?, ?, ?, ?)", ["idea-checksum-drift","idea","2026-09-22T12:00:00Z",drift_document,repeat("0",64)])
+db_execute(drift_db, "INSERT INTO records (id, record_type, created_at, document, checksum) VALUES (?, ?, ?, ?, ?)", ["idea-type-drift","idea","2026-09-22T12:00:00Z",type_document,sha256(type_document)])
+db_close(drift_db)
+drift_page := storage_list_records("sqlite",drift_path,"idea","",1000)
+check(len(drift_page["records"]) == 0 && len(drift_page["warnings"]) == 2, "SQLite reports invalid documents without materializing them")
+check(drift_page["warnings"][0]["code"] == "checksum_drift" && drift_page["warnings"][1]["code"] == "record_type_mismatch", "SQLite listing verifies both checksum and type binding")
+check(storage_load_record("sqlite",drift_path,"idea-type-drift")["code"] == "record_type_mismatch", "SQLite direct read verifies type binding")
+
 checkpoint := root + "-corrupt-checkpoint.json"
 packet := dispatch("packet generate", opts(["--state", corrupt, "--storage-adapter", "sqlite", "--checkpoint", checkpoint, "--page-size", "1"]))
 check(!packet["ok"] && packet["code"] == "packet_storage_error" && !file_exists(checkpoint), "corrupt packet page fails without looping or saving partial success")
@@ -59,6 +72,12 @@ base["after"] = "idea-two"; base["records"] = [{"id": "idea-one"}, {"id": "idea-
 check(!dispatch("packet generate", opts(["--state", state, "--storage-adapter", "sqlite", "--checkpoint", checkpoint, "--resume", "--max-records", "1"]))["ok"], "completed checkpoint honors record ceiling")
 bundle := root + "-bundle.json"; write_file(bundle, "{}", true)
 check(!dispatch("export verify", opts(["--input", bundle]))["ok"], "arbitrary JSON is not a valid unsigned bundle")
+let large_bundle := root + "-large-bundle.json"
+let body := repeat("x", 900000)
+mut large_records := []
+for i in range(0, 10) { large_records = push(large_records, {"id":"idea-large-" + to_string(i),"record_type":"idea","payload":{"body":body}}) }
+json_file_write(large_bundle, {"schema_version":"1.0.0","tool":"storydesk","records":large_records}, 67108864)
+check(file_size(large_bundle) > 8388608 && dispatch("export verify",opts(["--input",large_bundle]))["ok"], "verify accepts bundles beyond the generic read ceiling within its documented budget")
 cleanup_family(root)
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")
 if failed > 0 { exit(1) }

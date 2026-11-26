@@ -1,6 +1,6 @@
 # Security and authority
 
-StoryDesk is local-first. State paths are explicit, record IDs reject traversal, record symlinks are refused, inputs are limited to 1 MiB, artifacts to 64 MiB, writes are atomic, and existing IDs are never overwritten. `--force` cannot bypass evidence, approval, authorization, or safety. Secrets must not enter records. Authority is OBSERVE/PROPOSE; only PressWire effect commands enter ACT with exact approval scope and `--act --yes`.
+StoryDesk is local-first. State paths are explicit, record IDs reject traversal, record symlinks are refused, inputs are limited to 1 MiB, artifacts to 64 MiB, writes are atomic, and existing IDs are never overwritten. `--force` cannot bypass evidence, approval, authorization, or safety. Secrets must not enter records. StoryDesk operates at OBSERVE and PROPOSE. Publication requires separately scoped approval and dedicated publication tooling.
 
 The optional SQLite adapter is bound in state metadata, uses parameterized queries and atomic record/audit transactions, and fails closed on uniqueness or lock contention. The database is local state, not a security boundary; protect its directory with operating-system access controls just as you would the default JSON records.
 
@@ -18,6 +18,8 @@ Require it explicitly with `--require-authenticated-time` when consuming time
 claims. Version 1 compatibility remains available and clearly unauthenticated
 for time. Current review projections are attributed status reports; neither
 they nor successful history reconciliation confer ACT/publication authority.
+
+SQLite point reads and listings verify the stored checksum and record type before returning a document. Database and journal sidecars must be regular files. Bounded native reads bind binary artifact sizes to their digests and enforce the documented 64 MiB envelope and checkpoint budgets.
 
 Byte-bounded SQLite results prevent a 1,000-record page from materializing
 1,000 near-1-MiB strings in Kujo. JSON directory enumeration uses the pinned

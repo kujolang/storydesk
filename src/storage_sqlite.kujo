@@ -1,13 +1,16 @@
-from src.common import get, parse_object, safe_id
+from src.common import get, parse_object, safe_id, has_symlink_entry
 from src.storage import initialize, validate_state_path
 
 func database_path(state) { return join_path(state, "storydesk.sqlite") }
 
-func connect(state, allow_create) {
+export func open_sqlite(state, allow_create) {
     state_error := validate_state_path(state)
     if state_error != "" { return {"ok": false, "code": "unsafe_state", "error": state_error} }
     path := database_path(state)
-    if file_exists(path) && (path_is_symlink(path) || !path_is_file(path)) { return {"ok": false, "code": "unsafe_state", "error": "SQLite storage must be a regular non-symlink file"} }
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        entry := path + suffix
+        if has_symlink_entry(entry) || (file_exists(entry) && !path_is_file(entry)) { return {"ok": false, "code": "unsafe_state", "error": "SQLite storage and sidecars must be regular non-symlink files"} }
+    }
     if !allow_create && !path_is_file(path) { return {"ok": false, "code": "storage_unavailable", "error": "SQLite storage is not initialized"} }
     mut db := null
     try { db = db_connect("sqlite", path) } except error { return {"ok": false, "code": "storage_unavailable", "error": "could not open SQLite storage"} }
@@ -16,7 +19,7 @@ func connect(state, allow_create) {
 
 export func initialize_sqlite(state, metadata) {
     initialized := initialize(state, metadata); if !initialized["ok"] { return initialized }
-    opened := connect(state, true); if !opened["ok"] { return opened }; db := opened["db"]
+    opened := open_sqlite(state, true); if !opened["ok"] { return opened }; db := opened["db"]
     mut ok := true
     try {
         db_query(db, "PRAGMA journal_mode=WAL", [])
@@ -40,7 +43,7 @@ export func save_new_sqlite(state, record) {
     checksum := sha256(serialized)
     event_id := substring(sha256(record["created_at"] + "\n" + id), 0, 32)
     event := {"schema_version": "1.0.0", "event": "record.created", "record_id": id, "actor": record["actor"], "at": record["created_at"], "record_sha256": checksum}
-    opened := connect(state, false); if !opened["ok"] { return opened }; db := opened["db"]
+    opened := open_sqlite(state, false); if !opened["ok"] { return opened }; db := opened["db"]
     mut committed := false
     try {
         db_query(db, "PRAGMA busy_timeout=5000", [])
@@ -63,27 +66,28 @@ export func save_new_sqlite(state, record) {
 
 export func load_record_sqlite(state, id) {
     if !safe_id(id) { return {"ok": false, "code": "unsafe_id", "error": "unsafe record id"} }
-    opened := connect(state, false); if !opened["ok"] { return opened }; db := opened["db"]
+    opened := open_sqlite(state, false); if !opened["ok"] { return opened }; db := opened["db"]
     mut rows := []
-    try { rows = db_query(db, "SELECT CASE WHEN length(CAST(document AS BLOB)) <= 1048576 THEN document ELSE NULL END AS document, checksum FROM records WHERE id = ? LIMIT 1", [id]) } except error { db_close(db); return {"ok": false, "code": "read_failed", "error": "SQLite record read failed"} }
+    try { rows = db_query(db, "SELECT CASE WHEN length(CAST(document AS BLOB)) <= 1048576 THEN document ELSE NULL END AS document, CASE WHEN length(CAST(checksum AS BLOB)) = 64 THEN checksum ELSE NULL END AS checksum, CASE WHEN length(CAST(record_type AS BLOB)) <= 128 THEN record_type ELSE NULL END AS record_type FROM records WHERE id = ? LIMIT 1", [id]) } except error { db_close(db); return {"ok": false, "code": "read_failed", "error": "SQLite record read failed"} }
     db_close(db)
     if len(rows) == 0 { return {"ok": false, "code": "not_found", "error": "record not found: " + id} }
     if type(rows[0]["document"]) != "string" { return {"ok":false,"code":"record_too_large","error":"SQLite record exceeds 1 MiB"} }
     if sha256(rows[0]["document"]) != rows[0]["checksum"] { return {"ok":false,"code":"checksum_drift","error":"SQLite document checksum does not match stored checksum"} }
     parsed := parse_object(rows[0]["document"], "record " + id); if !parsed["ok"] { return parsed }
     if get(parsed["value"], "id", "") != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match SQLite key"} }
+    if get(parsed["value"], "record_type", "") != rows[0]["record_type"] { return {"ok": false, "code": "record_type_mismatch", "error": "record type does not match SQLite index"} }
     return {"ok": true, "value": parsed["value"], "checksum": rows[0]["checksum"]}
 }
 
 export func list_records_sqlite(state, kind, after, limit) {
-    opened := connect(state, false)
+    opened := open_sqlite(state, false)
     if !opened["ok"] { return {"records": [], "warnings": [{"id": "", "code": opened["code"], "error": opened["error"]}], "truncated": false} }
     db := opened["db"]; mut rows := []
     // Select a bounded key window; materialize documents only within the byte budget.
     // SQLite's window sum executes before document strings cross into Kujo.
     predicate := "id > ?"; params := [after, limit + 1]
     if kind != "" { predicate = "record_type = ? AND id > ?"; params = [kind, after, limit + 1] }
-    query := "WITH candidates AS (SELECT id, length(CAST(document AS BLOB)) AS bytes FROM records WHERE " + predicate + " ORDER BY id LIMIT ?), budget AS (SELECT id, bytes, SUM(CASE WHEN bytes <= 1048576 THEN bytes ELSE 0 END) OVER (ORDER BY id) AS total FROM candidates) SELECT records.id, budget.bytes, budget.total, CASE WHEN budget.bytes <= 1048576 AND budget.total <= 4194304 THEN records.document ELSE NULL END AS document FROM budget JOIN records ON records.id = budget.id ORDER BY records.id"
+    query := "WITH candidates AS (SELECT id, length(CAST(document AS BLOB)) AS bytes FROM records WHERE " + predicate + " ORDER BY id LIMIT ?), budget AS (SELECT id, bytes, SUM(CASE WHEN bytes <= 1048576 THEN bytes ELSE 0 END) OVER (ORDER BY id) AS total FROM candidates) SELECT records.id, budget.bytes, budget.total, CASE WHEN budget.bytes <= 1048576 AND budget.total <= 4194304 THEN records.document ELSE NULL END AS document, CASE WHEN length(CAST(records.checksum AS BLOB)) = 64 THEN records.checksum ELSE NULL END AS checksum, CASE WHEN length(CAST(records.record_type AS BLOB)) <= 128 THEN records.record_type ELSE NULL END AS record_type FROM budget JOIN records ON records.id = budget.id ORDER BY records.id"
     try { rows = db_query(db, query, params) } except error { db_close(db); return {"records": [], "warnings": [{"id": "", "code": "read_failed", "error": "SQLite listing failed"}], "truncated": false} }
     db_close(db)
     mut truncated := len(rows) > limit; mut records := []; mut warnings := []; mut index := 0; mut cursor := after; mut bytes := 0
@@ -95,9 +99,13 @@ export func list_records_sqlite(state, kind, after, limit) {
         if row["bytes"] > 1048576 { warnings = push(warnings, {"id": cursor, "code": "record_too_large", "error": "SQLite record exceeds 1 MiB"}) }
         else {
             bytes = bytes + row["bytes"]
-            parsed := parse_object(row["document"], "record " + cursor)
-            if parsed["ok"] && get(parsed["value"], "id", "") == cursor && safe_id(cursor) { records = push(records, parsed["value"]) }
-            else { warnings = push(warnings, {"id": cursor, "code": "malformed_json", "error": "SQLite record document is invalid"}) }
+            if sha256(row["document"]) != row["checksum"] { warnings = push(warnings, {"id": cursor, "code": "checksum_drift", "error": "SQLite document checksum does not match stored checksum"}) }
+            else {
+                parsed := parse_object(row["document"], "record " + cursor)
+                if !parsed["ok"] || get(parsed["value"], "id", "") != cursor || !safe_id(cursor) { warnings = push(warnings, {"id": cursor, "code": "malformed_json", "error": "SQLite record document is invalid"}) }
+                else if get(parsed["value"], "record_type", "") != row["record_type"] { warnings = push(warnings, {"id": cursor, "code": "record_type_mismatch", "error": "record type does not match SQLite index"}) }
+                else { records = push(records, parsed["value"]) }
+            }
         }
         index = index + 1
     }

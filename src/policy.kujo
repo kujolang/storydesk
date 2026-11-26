@@ -1,4 +1,4 @@
-from src.common import get, has, parse_object, find_sensitive_key, canonical_json
+from src.common import get, has, find_sensitive_key, canonical_json, read_json_object
 
 export func baseline_transition_graph() {
     return {
@@ -39,7 +39,7 @@ export func load_transition_graph(path) {
     if path == "" { graph := baseline_transition_graph(); return {"ok": true, "value": graph, "source": "builtin", "policy_id": "portable-baseline", "sha256": sha256(canonical_json(graph))} }
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "transition_policy_not_found", "error": "transition policy must be a regular non-symlink file"} }
     if file_size(path) > 262144 { return {"ok": false, "code": "transition_policy_too_large", "error": "transition policy exceeds 256 KiB"} }
-    parsed := parse_object(read_file(path), "transition policy"); if !parsed["ok"] { return parsed }
+    parsed := read_json_object(path, 262144, "transition policy"); if !parsed["ok"] { return parsed }
     if find_sensitive_key(parsed["value"], "") != "" { return {"ok": false, "code": "secret_rejected", "error": "transition policy may not contain secret-shaped fields"} }
     if get(parsed["value"], "schema_version", "") != "1.0.0" { return {"ok": false, "code": "incompatible_schema", "error": "transition policy schema_version must be 1.0.0"} }
     checked := validate_graph(get(parsed["value"], "transitions", null)); if !checked["ok"] { return checked }

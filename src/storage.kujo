@@ -1,4 +1,4 @@
-from src.common import get, parse_object, safe_id
+from src.common import get, parse_object, safe_id, read_json_object, has_symlink_entry
 
 func ensure_tree(path) {
     if path == "" || path == "." { return "" }
@@ -18,7 +18,7 @@ func ensure_tree(path) {
 export func validate_state_path(path) {
     if type(path) != "string" || trim(path) == "" { return "state path is empty or invalid" }
     for part in split(replace_str(path, "\\", "/"), "/") { if part == ".." { return "state path traversal is not allowed" } }
-    if file_exists(path) && path_is_symlink(path) { return "state directory symlinks are not allowed" }
+    if has_symlink_entry(path) { return "state directory symlinks are not allowed" }
     if file_exists(path) && !path_is_dir(path) { return "state path is not a directory" }
     return ""
 }
@@ -32,10 +32,10 @@ export func initialize(state, metadata) {
     error := validate_state_path(state); if error != "" { return {"ok": false, "code": "unsafe_state", "error": error} }
     for dir in [records_dir(state), history_dir(state), locks_dir(state)] { error = ensure_tree(dir); if error != "" { return {"ok": false, "code": "unsafe_state", "error": error} }; if path_is_symlink(dir) || !path_is_dir(dir) { return {"ok": false, "code": "unsafe_state", "error": "managed state paths must be regular directories"} } }
     path := join_path(state, "metadata.json")
-    if file_exists(path) {
+    if file_exists(path) || has_symlink_entry(path) {
         if path_is_symlink(path) || !path_is_file(path) { return {"ok": false, "code": "unsafe_state", "error": "metadata must be a regular non-symlink file"} }
         if file_size(path) > 65536 { return {"ok": false, "code": "metadata_too_large", "error": "metadata exceeds 64 KiB"} }
-        parsed := parse_object(read_file(path), "state metadata"); if !parsed["ok"] { return parsed }
+        parsed := read_json_object(path, 65536, "state metadata"); if !parsed["ok"] { return parsed }
         existing := parsed["value"]
         if get(existing, "tool", "") != get(metadata, "tool", "") || get(existing, "contract_version", "") != get(metadata, "contract_version", "") || get(existing, "storage_adapter", "json") != get(metadata, "storage_adapter", "json") { return {"ok": false, "code": "incompatible_state", "error": "state metadata belongs to an incompatible tool, contract, or storage adapter"} }
     } else {
@@ -96,9 +96,13 @@ export func load_record(state, id) {
 func read_record(state, id, checksum_required) {
     if !safe_id(id) { return {"ok": false, "code": "unsafe_id", "error": "unsafe record id"} }
     path := record_path(state, id)
-    if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "not_found", "error": "record not found: " + id} }
-    if file_size(path) > 1048576 { return {"ok": false, "code": "record_too_large", "error": "record exceeds 1 MiB"} }
-    contents := read_file(path); parsed := parse_object(contents, "record " + id); if !parsed["ok"] { return parsed }
+    mut contents := ""
+    try { contents = text_file_read(path, 1048576) } except error {
+        if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "not_found", "error": "record not found: " + id} }
+        if file_size(path) > 1048576 { return {"ok": false, "code": "record_too_large", "error": "record exceeds 1 MiB"} }
+        return {"ok": false, "code": "read_failed", "error": "record could not be read safely"}
+    }
+    parsed := parse_object(contents, "record " + id); if !parsed["ok"] { return parsed }
     if get(parsed["value"], "id", "") != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match filename"} }
     if checksum_required { return {"ok": true, "value": parsed["value"], "checksum": sha256(contents)} }
     return {"ok": true, "value": parsed["value"], "bytes": byte_length(contents)}

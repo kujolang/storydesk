@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Verify content hashes and record types on SQLite listings, and reject linked database sidecars.
+- Enforce the documented bundle and checkpoint read bounds with native file checks. Bind artifact sizes to the bytes hashed.
+
 ## 0.3.0 - 2026-09-23
 
 - Added an opt-in SQLite storage adapter with transactional immutable records and audit events, configurable editorial transition graphs, and offline integration conformance fixtures.

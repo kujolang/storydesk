@@ -1,5 +1,6 @@
 from src.common import get, safe_id, valid_timestamp, timestamp_order_key, has, parse_object
 from src.storage_adapter import storage_list_records, storage_load_record, storage_check_state
+from src.storage_sqlite import open_sqlite
 
 func failure(code, error) { return {"ok": false, "code": code, "error": error} }
 
@@ -44,11 +45,12 @@ export func current_review_queue(adapter, state, after, limit, statuses) {
     return {"ok": true, "value": {"view": "current", "records": records, "truncated": truncated, "next_after": next_after, "events_scanned": scanned, "review_statuses": statuses}}
 }
 
-func read_event(adapter, state, record) {
+func read_event(adapter, state, record, checksum) {
     id := record["id"]; event_id := substring(sha256(record["created_at"] + "\n" + id), 0, 32)
     mut text := ""
     if adapter == "sqlite" {
-        db := db_connect("sqlite", state + "/storydesk.sqlite"); mut rows := []
+        opened := open_sqlite(state, false); if !opened["ok"] { return opened }
+        db := opened["db"]; mut rows := []
         try { rows = db_query(db, "SELECT CASE WHEN length(CAST(document AS BLOB)) <= 65536 THEN document ELSE NULL END AS document FROM history WHERE event_id = ? AND record_id = ?", [event_id,id]) } except error { db_close(db); return failure("audit_read_failed", "could not read audit event") }
         db_close(db)
         if len(rows) != 1 || type(rows[0]["document"]) != "string" { return failure("audit_missing", "audit event is missing or exceeds 64 KiB") }
@@ -59,12 +61,11 @@ func read_event(adapter, state, record) {
         path := dir + "/" + event_id + ".json"
         if !path_is_file(path) || path_is_symlink(path) { return failure("audit_missing", "audit event is missing or unsafe") }
         if file_size(path) > 65536 { return failure("audit_too_large", "audit event exceeds 64 KiB") }
-        text = read_file(path)
+        try { text = text_file_read(path, 65536) } except error { return failure("audit_read_failed", "audit event could not be read safely") }
     }
     parsed := parse_object(text, "audit event"); if !parsed["ok"] { return parsed }
     event := parsed["value"]
-    loaded := storage_load_record(adapter, state, id); if !loaded["ok"] { return loaded }
-    if get(event,"schema_version","") != "1.0.0" || get(event,"event","") != "record.created" || get(event,"record_id","") != id || get(event,"record_sha256","") != loaded["checksum"] || get(event,"actor",null) != get(record,"actor",null) || get(event,"at",null) != get(record,"created_at",null) { return failure("audit_mismatch", "audit event does not match immutable record") }
+    if get(event,"schema_version","") != "1.0.0" || get(event,"event","") != "record.created" || get(event,"record_id","") != id || get(event,"record_sha256","") != checksum || get(event,"actor",null) != get(record,"actor",null) || get(event,"at",null) != get(record,"created_at",null) { return failure("audit_mismatch", "audit event does not match immutable record") }
     return {"ok": true, "value": event}
 }
 
@@ -77,7 +78,8 @@ export func audit_history(adapter, state) {
         if len(page["warnings"]) > 0 { return failure("audit_source_invalid", "record source contains unreadable documents") }
         for record in page["records"] {
             if !safe_id(get(record,"id","")) || !valid_timestamp(get(record,"created_at","")) { return failure("audit_source_invalid", "record identity or timestamp is invalid") }
-            event := read_event(adapter,state,record); if !event["ok"] { return event }
+            loaded := storage_load_record(adapter,state,record["id"]); if !loaded["ok"] { return loaded }
+            event := read_event(adapter,state,record,loaded["checksum"]); if !event["ok"] { return event }
             checked = checked + 1
         }
         next := get(page,"next_after",cursor)
@@ -88,7 +90,8 @@ export func audit_history(adapter, state) {
     // therefore also proves there is no extra/orphan history entry.
     mut event_count := 0
     if adapter == "sqlite" {
-        db := db_connect("sqlite", state + "/storydesk.sqlite"); mut rows := []
+        opened := open_sqlite(state, false); if !opened["ok"] { return opened }
+        db := opened["db"]; mut rows := []
         try { rows = db_query(db,"SELECT COUNT(*) AS count FROM history",[]) } except error { db_close(db); return failure("audit_read_failed", "could not count audit events") }
         db_close(db); event_count = rows[0]["count"]
     } else {
@@ -110,6 +113,6 @@ export func audit_history(adapter, state) {
 
 export func record_history(adapter,state,id) {
     loaded := storage_load_record(adapter,state,id); if !loaded["ok"] { return loaded }
-    event := read_event(adapter,state,loaded["value"]); if !event["ok"] { return event }
+    event := read_event(adapter,state,loaded["value"],loaded["checksum"]); if !event["ok"] { return event }
     return {"ok":true,"value":{"view":"audit","valid":true,"record_id":id,"events":[event["value"]]}}
 }

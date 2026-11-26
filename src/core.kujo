@@ -1,5 +1,5 @@
 from src.args import parse_args
-from src.common import get, has, canonical_json, parse_object, safe_id, safe_cursor, valid_timestamp, find_sensitive_key, bounded_int, envelope
+from src.common import get, has, canonical_json, safe_id, safe_cursor, valid_timestamp, find_sensitive_key, bounded_int, envelope, read_json_object, has_symlink_entry
 from src.profile import profile
 from src.domain import record_type, id_prefix, validate_command
 from src.storage import validate_state_path
@@ -34,7 +34,7 @@ func load_config(path) {
     if path == "" { return {"ok": true, "value": {}} }
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "config_not_found", "error": "config must be a regular file"} }
     if file_size(path) > 65536 { return {"ok": false, "code": "config_too_large", "error": "config exceeds 64 KiB"} }
-    config_result := parse_object(read_file(path), "config"); if !config_result["ok"] { return config_result }
+    config_result := read_json_object(path, 65536, "config"); if !config_result["ok"] { return config_result }
     for key in keys(config_result["value"]) { if !has(["state", "actor", "limit", "storage_adapter", "transition_policy"], key) { return {"ok": false, "code": "unknown_config_key", "error": "unknown config key: " + key} } }
     config := config_result["value"]
     for key in ["state", "actor", "transition_policy"] {
@@ -55,7 +55,7 @@ func read_payload(parsed) {
     if path == "" { return {"ok": true, "value": {"schema_version": "1.0.0"}} }
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "input_not_found", "error": "input must be a regular file"} }
     if file_size(path) > 1048576 { return {"ok": false, "code": "input_too_large", "error": "input exceeds 1 MiB"} }
-    parsed_payload := parse_object(read_file(path), "input"); if !parsed_payload["ok"] { return parsed_payload }
+    parsed_payload := read_json_object(path, 1048576, "input"); if !parsed_payload["ok"] { return parsed_payload }
     payload := parsed_payload["value"]
     schema := get(payload, "schema_version", "1.0.0")
     if type(schema) != "string" || !starts_with(schema, "1.") { return {"ok": false, "code": "incompatible_schema", "error": "input schema major must be 1"} }
@@ -69,7 +69,9 @@ func artifact_metadata(path) {
     if !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "unsafe_artifact", "error": "artifact must be a regular non-symlink file"} }
     bytes := file_size(path)
     if bytes > 67108864 { return {"ok": false, "code": "artifact_too_large", "error": "artifact exceeds 64 MiB"} }
-    return {"ok": true, "value": {"path": path, "sha256": sha256_file(path), "bytes": bytes}}
+    mut digest := null
+    try { digest = regular_file_digest(path, 67108864) } except error { return {"ok": false, "code": "unsafe_artifact", "error": "artifact could not be read safely"} }
+    return {"ok": true, "value": {"path": path, "sha256": digest["sha256"], "bytes": digest["bytes"]}}
 }
 
 func create_record(command, parsed, config, p, policy) {
@@ -125,7 +127,7 @@ func validate_record(record, p, transition_graph) {
 
 func export_result(value, parsed, p) {
     output := flag(parsed, "output", "")
-    if file_exists(output) && path_is_symlink(output) { return {"ok": false, "code": "unsafe_output", "error": "output symlinks are not allowed"} }
+    if output != "" && has_symlink_entry(output) { return {"ok": false, "code": "unsafe_output", "error": "output symlinks are not allowed"} }
     if file_exists(output) && flag(parsed, "force", false) != true { return {"ok": false, "code": "output_exists", "error": "output exists; use --force only for intentional safe replacement"} }
     rendered := to_json_pretty(envelope(true, value, null, null, p["version"], p["contract_version"])) + "\n"
     if byte_length(rendered) > 8388608 { return {"ok": false, "code": "output_too_large", "error": "output exceeds 8 MiB"} }
