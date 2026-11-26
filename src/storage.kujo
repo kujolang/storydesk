@@ -23,6 +23,42 @@ export func validate_state_path(path) {
     return ""
 }
 
+func comparable_absolute(path) {
+    if starts_with(path, "\\\\?\\") { return lower(replace_str(path, "\\", "/")) }
+    return path
+}
+
+export func canonical_destination(path) {
+    if path == "" { return "" }
+    parent := dirname(path)
+    if parent == "" { parent = "." }
+    try {
+        if file_exists(path) { return comparable_absolute(path_absolute(path)) }
+        return comparable_absolute(join_path(path_absolute(parent), basename(path)))
+    } except error { return "" }
+}
+
+export func safe_state_destination(state, path) {
+    if has_symlink_entry(path) { return false }
+    destination := canonical_destination(path)
+    if destination == "" { return false }
+    root := canonical_destination(state)
+    if path_is_dir(state) {
+        try { root = comparable_absolute(path_absolute(state)) } except error { return false }
+    }
+    if root == "" { return true }
+    if root == destination { return false }
+    if !ends_with(root, "/") { root = root + "/" }
+    for name in ["metadata.json", "storydesk.sqlite", "storydesk.sqlite-wal", "storydesk.sqlite-shm", "storydesk.sqlite-journal"] {
+        if destination == root + name { return false }
+    }
+    for name in ["records", "history", "locks"] {
+        managed := root + name
+        if destination == managed || starts_with(destination, managed + "/") { return false }
+    }
+    return true
+}
+
 export func records_dir(state) { return join_path(state, "records") }
 export func history_dir(state) { return join_path(state, "history") }
 func locks_dir(state) { return join_path(state, "locks") }

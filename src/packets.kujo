@@ -1,14 +1,15 @@
-from src.common import get, safe_id, safe_cursor, read_json_object, has_symlink_entry
+from src.common import get, safe_id, safe_cursor, read_json_object
+from src.storage import safe_state_destination
 from src.storage_adapter import storage_list_records
 
-func safe_checkpoint(path) {
+func safe_checkpoint(state, path) {
     if path == "" { return "packet generation requires --checkpoint" }
-    if has_symlink_entry(path) || (file_exists(path) && !path_is_file(path)) { return "packet checkpoint must be a regular non-symlink file" }
+    if !safe_state_destination(state, path) || (file_exists(path) && !path_is_file(path)) { return "packet checkpoint must be a regular file outside managed state" }
     return ""
 }
 
 export func generate_packet(adapter, state, kind, checkpoint_path, resume, page_size, maximum) {
-    error := safe_checkpoint(checkpoint_path); if error != "" { return {"ok": false, "code": "unsafe_checkpoint", "error": error} }
+    error := safe_checkpoint(state, checkpoint_path); if error != "" { return {"ok": false, "code": "unsafe_checkpoint", "error": error} }
     mut records := []; mut warnings := []; mut after := ""; mut scan_after := ""; mut pages := 0
     if resume {
         if !path_is_file(checkpoint_path) { return {"ok": false, "code": "checkpoint_not_found", "error": "--resume requires an existing checkpoint"} }

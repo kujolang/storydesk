@@ -26,3 +26,5 @@ Byte-bounded SQLite results prevent a 1,000-record page from materializing
 runtime's bounded heap, with bounded per-page parsing and diagnostic counts.
 These are resource bounds for supported records, not a process-wide RSS cap
 or hostile shared-directory isolation.
+
+Exports and packet checkpoints refuse metadata, record, history, lock, SQLite database, and SQLite sidecar destinations in the selected state. A packet report must use a separate path from its checkpoint.

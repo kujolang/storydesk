@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep exports and packet checkpoints out of managed state, and prevent report output from replacing its own checkpoint.
+
 - Verify content hashes and record types on SQLite listings, and reject linked database sidecars.
 - Enforce the documented bundle and checkpoint read bounds with native file checks. Bind artifact sizes to the bytes hashed.
 

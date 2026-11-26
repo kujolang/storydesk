@@ -78,6 +78,15 @@ mut large_records := []
 for i in range(0, 10) { large_records = push(large_records, {"id":"idea-large-" + to_string(i),"record_type":"idea","payload":{"body":body}}) }
 json_file_write(large_bundle, {"schema_version":"1.0.0","tool":"storydesk","records":large_records}, 67108864)
 check(file_size(large_bundle) > 8388608 && dispatch("export verify",opts(["--input",large_bundle]))["ok"], "verify accepts bundles beyond the generic read ceiling within its documented budget")
+managed_output := state + "/records/export.json"
+blocked_output := dispatch("export",opts(["--state",state,"--storage-adapter","sqlite","--output",managed_output,"--force"]))
+check(blocked_output["code"] == "unsafe_output" && !file_exists(managed_output), "force export preserves managed state")
+protected_checkpoint := state + "/storydesk.sqlite-journal"
+blocked_checkpoint := dispatch("packet generate",opts(["--state",state,"--storage-adapter","sqlite","--checkpoint",protected_checkpoint]))
+check(blocked_checkpoint["code"] == "unsafe_checkpoint" && !file_exists(protected_checkpoint), "checkpoints preserve SQLite sidecars")
+checkpoint_output := root + "-same-output.json"
+shared_destination := dispatch("packet generate",opts(["--state",state,"--storage-adapter","sqlite","--checkpoint",checkpoint_output,"--output",checkpoint_output,"--force"]))
+check(shared_destination["code"] == "unsafe_output" && !file_exists(checkpoint_output), "an output must not replace its checkpoint")
 cleanup_family(root)
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")
 if failed > 0 { exit(1) }

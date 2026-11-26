@@ -1,8 +1,8 @@
 from src.args import parse_args
-from src.common import get, has, canonical_json, safe_id, safe_cursor, valid_timestamp, find_sensitive_key, bounded_int, envelope, read_json_object, has_symlink_entry
+from src.common import get, has, canonical_json, safe_id, safe_cursor, valid_timestamp, find_sensitive_key, bounded_int, envelope, read_json_object
 from src.profile import profile
 from src.domain import record_type, id_prefix, validate_command
-from src.storage import validate_state_path
+from src.storage import validate_state_path, canonical_destination, safe_state_destination
 from src.storage_adapter import storage_initialize, storage_save_new, storage_load_record, storage_list_records, storage_check_state
 from src.policy import load_transition_graph
 from src.bundles import sign_export_version, verify_export_bundle
@@ -125,9 +125,9 @@ func validate_record(record, p, transition_graph) {
     return {"ok": true}
 }
 
-func export_result(value, parsed, p) {
+func export_result(value, parsed, p, state) {
     output := flag(parsed, "output", "")
-    if output != "" && has_symlink_entry(output) { return {"ok": false, "code": "unsafe_output", "error": "output symlinks are not allowed"} }
+    if output != "" && !safe_state_destination(state, output) { return {"ok": false, "code": "unsafe_output", "error": "output must not resolve to a managed state path or a symbolic link"} }
     if file_exists(output) && flag(parsed, "force", false) != true { return {"ok": false, "code": "output_exists", "error": "output exists; use --force only for intentional safe replacement"} }
     rendered := to_json_pretty(envelope(true, value, null, null, p["version"], p["contract_version"])) + "\n"
     if byte_length(rendered) > 8388608 { return {"ok": false, "code": "output_too_large", "error": "output exceeds 8 MiB"} }
@@ -176,8 +176,14 @@ export func dispatch(command, parsed) {
     if command == "packet generate" {
         page_result := bounded_int(flag(parsed, "page-size", 1000), 1000, 1, 1000); if !page_result["ok"] { return page_result }
         max_result := bounded_int(flag(parsed, "max-records", 100000), 100000, 1, 100000); if !max_result["ok"] { return max_result }
-        generated := generate_packet(adapter, state, flag(parsed, "type", ""), flag(parsed, "checkpoint", ""), flag(parsed, "resume", false), page_result["value"], max_result["value"]); if !generated["ok"] { return generated }
-        return export_result(generated["value"], parsed, p)
+        checkpoint := flag(parsed, "checkpoint", "")
+        output := flag(parsed, "output", "")
+        if output != "" {
+            if !safe_state_destination(state, output) { return {"ok": false, "code": "unsafe_output", "error": "packet output must not resolve to a managed state path or a symbolic link"} }
+            if canonical_destination(output) == canonical_destination(checkpoint) { return {"ok": false, "code": "unsafe_output", "error": "packet output and checkpoint must be separate files"} }
+        }
+        generated := generate_packet(adapter, state, flag(parsed, "type", ""), checkpoint, flag(parsed, "resume", false), page_result["value"], max_result["value"]); if !generated["ok"] { return generated }
+        return export_result(generated["value"], parsed, p, state)
     }
     if has(p["show_commands"], command) {
         id := flag(parsed, "id", ""); if id == "" { return {"ok": false, "code": "id_required", "error": "show requires --id"} }
@@ -226,7 +232,7 @@ export func dispatch(command, parsed) {
         bundle := {"schema_version": "1.0.0", "tool": p["slug"], "storage_adapter": adapter, "records": listing["records"], "warnings": listing["warnings"], "truncated": listing["truncated"], "next_after": get(listing, "next_after", after)}
         private_path := flag(parsed, "private-key", ""); public_path := flag(parsed, "public-key", "")
         if private_path != "" || public_path != "" { if private_path == "" || public_path == "" { return {"ok": false, "code": "signing_keys_required", "error": "signed export requires both --private-key and --public-key"} }; signed := sign_export_version(bundle, private_path, public_path, flag(parsed, "timestamp", now_utc()), flag(parsed, "signature-version", "1.0.0")); if !signed["ok"] { return signed }; bundle = signed["value"] }
-        return export_result(bundle, parsed, p)
+        return export_result(bundle, parsed, p, state)
     }
     return create_record(command, parsed, config, p, policy)
 }
