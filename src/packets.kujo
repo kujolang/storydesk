@@ -8,6 +8,29 @@ func safe_checkpoint(state, path) {
     return ""
 }
 
+func save_checkpoint(path, checkpoint, replace) {
+    parent := dirname(path)
+    if parent == "" { parent = "." }
+    target := join_path(parent, basename(path))
+    staged := target
+    if replace { staged = join_path(parent, ".storydesk-checkpoint-" + uuid_v4() + ".json") }
+    try { json_file_write(staged, checkpoint, 67108864) } except write_error {
+        if contains(to_string(write_error), "output byte limit exceeded") == 1 {
+            return {"ok": false, "code": "packet_too_large", "error": "packet checkpoint exceeds 64 MiB"}
+        }
+        return {"ok": false, "code": "write_failed", "error": "atomic packet checkpoint write failed"}
+    }
+    if replace {
+        try { rename_file(staged, target) } except rename_error {
+            try { delete_file(staged) } except cleanup_error {
+                return {"ok": false, "code": "write_failed", "error": "checkpoint replacement failed and staging file could not be removed: " + staged}
+            }
+            return {"ok": false, "code": "write_failed", "error": "atomic packet checkpoint replacement failed"}
+        }
+    }
+    return {"ok": true}
+}
+
 export func generate_packet(adapter, state, kind, checkpoint_path, resume, page_size, maximum) {
     error := safe_checkpoint(state, checkpoint_path); if error != "" { return {"ok": false, "code": "unsafe_checkpoint", "error": error} }
     mut records := []; mut warnings := []; mut after := ""; mut scan_after := ""; mut pages := 0
@@ -35,22 +58,23 @@ export func generate_packet(adapter, state, kind, checkpoint_path, resume, page_
         if get(checkpoint, "complete", false) == true { return {"ok": true, "value": {"schema_version": "1.0.0", "packet_kind": "generated", "records": records, "warnings": warnings, "record_count": len(records), "pages": pages, "checkpoint": checkpoint_path, "resumable": true}} }
     } else if file_exists(checkpoint_path) { return {"ok": false, "code": "checkpoint_exists", "error": "checkpoint exists; use --resume or choose a new path"} }
     // Budget serialized data before appending a full page or rendering the checkpoint.
-    mut record_bytes := byte_length(to_json_pretty(records)); mut done := false
+    mut record_bytes := 2; mut done := false
+    for record in records { record_bytes = record_bytes + byte_length(to_json(record)) + 1 }
     while !done {
         page := storage_list_records(adapter, state, kind, scan_after, page_size)
         if len(page["warnings"]) > 0 { return {"ok": false, "code": "packet_storage_error", "error": "packet source contains unreadable records; inspect with doctor before resuming"} }
         if page["truncated"] && get(page, "next_after", scan_after) == scan_after { return {"ok": false, "code": "packet_no_progress", "error": "packet source did not advance its cursor"} }
         for record in page["records"] {
             if len(records) >= maximum { return {"ok": false, "code": "packet_limit", "error": "packet generation reached --max-records before completion"} }
-            record_bytes = record_bytes + byte_length(to_json_pretty(record)) + 2
+            record_bytes = record_bytes + byte_length(to_json(record)) + 1
             if record_bytes > 67108864 { return {"ok": false, "code": "packet_too_large", "error": "packet checkpoint exceeds 64 MiB"} }
             records = push(records, record); after = record["id"]
         }
         scan_after = get(page, "next_after", after)
         pages = pages + 1; done = !page["truncated"]
         checkpoint := {"schema_version": "1.0.0", "state": state, "storage_adapter": adapter, "type": kind, "after": after, "scan_after": scan_after, "pages": pages, "complete": done, "records": records, "warnings": warnings}
-        rendered := to_json_pretty(checkpoint) + "\n"; if byte_length(rendered) > 67108864 { return {"ok": false, "code": "packet_too_large", "error": "packet checkpoint exceeds 64 MiB"} }
-        try { write_file_atomic(checkpoint_path, rendered, resume || pages > 1) } except write_error { return {"ok": false, "code": "write_failed", "error": "atomic packet checkpoint write failed"} }
+        saved := save_checkpoint(checkpoint_path, checkpoint, resume || pages > 1)
+        if !saved["ok"] { return saved }
     }
     return {"ok": true, "value": {"schema_version": "1.0.0", "packet_kind": "generated", "records": records, "warnings": warnings, "record_count": len(records), "pages": pages, "checkpoint": checkpoint_path, "resumable": true}}
 }

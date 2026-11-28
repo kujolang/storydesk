@@ -8,7 +8,7 @@ Transition policy 1.0.0 contains `policy_id` and a complete `transitions` object
 
 Signed export integrity 1.0.0 signs the canonical JSON bundle without its `integrity` member using RSA-SHA256. The verifier checks key ID, algorithm and payload digest against the signed payload and trusted key. The legacy 1.0.0 `signed_at` field is unauthenticated informational metadata; never use it as proof of signing time or freshness. Verification reports `signed_at_authenticated: false`. Unsigned exports remain valid unless the consumer passes `--require-signature`.
 
-Packet checkpoint 1.0.0 binds `state`, `storage_adapter`, `type`, the last record ID, page count, accumulated records, warnings, and completion state. Checkpoints are atomic and limited to 64 MiB; record traversal remains page-bounded to 1,000.
+Packet checkpoint 1.0.0 binds `state`, `storage_adapter`, `type`, the last record ID, page count, accumulated records, warnings, and completion state. Checkpoints use the bounded native JSON writer and are replaced atomically from a staging file in the same directory. Checkpoints can reach 64 MiB. Record traversal remains page-bounded to 1,000. If the final packet exceeds the 8 MiB CLI export limit, the completed checkpoint still preserves the full packet.
 
 Identity and scheduling adapter fixtures use schema 1.0.0 and carry no credentials. Identity entries normalize subject, display name, provider, and roles. Scheduling entries normalize event/record IDs, ordered UTC times, and source timezone.
 

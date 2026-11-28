@@ -1,5 +1,6 @@
 from tests.cleanup import cleanup_family
 from src.core import dispatch
+from src.packets import generate_packet
 from src.args import parse_args
 from src.common import bounded_int, valid_date, valid_timestamp, timestamp_order_key
 from src.storage_adapter import storage_initialize, storage_save_new, storage_list_records, storage_load_record
@@ -78,6 +79,19 @@ mut large_records := []
 for i in range(0, 10) { large_records = push(large_records, {"id":"idea-large-" + to_string(i),"record_type":"idea","payload":{"body":body}}) }
 json_file_write(large_bundle, {"schema_version":"1.0.0","tool":"storydesk","records":large_records}, 67108864)
 check(file_size(large_bundle) > 8388608 && dispatch("export verify",opts(["--input",large_bundle]))["ok"], "verify accepts bundles beyond the generic read ceiling within its documented budget")
+large_packet_state := root + "-large-packet-state"
+large_checkpoint := root + "-large-checkpoint.json"
+check(dispatch("init",opts(["--state",large_packet_state]))["ok"],"initialize large packet state")
+for record in large_records {
+    write_file_atomic(large_packet_state + "/records/" + record["id"] + ".json",to_json(record),false)
+}
+large_packet := generate_packet("json",large_packet_state,"idea",large_checkpoint,false,3,20)
+check(large_packet["ok"] && file_size(large_checkpoint) > 8388608,"multi-page checkpoint supports the documented size beyond 8 MiB")
+if large_packet["ok"] {
+    resumed := generate_packet("json",large_packet_state,"idea",large_checkpoint,true,3,20)
+    check(resumed["ok"] && resumed["value"]["record_count"] == 10,"large completed checkpoint resumes with every record")
+}
+
 managed_output := state + "/records/export.json"
 blocked_output := dispatch("export",opts(["--state",state,"--storage-adapter","sqlite","--output",managed_output,"--force"]))
 check(blocked_output["code"] == "unsafe_output" && !file_exists(managed_output), "force export preserves managed state")
