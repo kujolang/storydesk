@@ -1,6 +1,6 @@
 # StoryDesk
 
-[![Version](https://img.shields.io/badge/version-0.3.0-black)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.3.1-black)](VERSION)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 [![CI](https://github.com/kujolang/storydesk/actions/workflows/validate.yml/badge.svg)](https://github.com/kujolang/storydesk/actions/workflows/validate.yml)
@@ -27,10 +27,7 @@ and [next-session worklist](docs/NEXT_SESSION.md).
 
 ## Quick install
 
-StoryDesk requires Kujo revision `58c087b5d7af2a05d5d9fd2ad26a5a533044c5f6`
-for bounded directory paging and native database lifetime fixes. Released 1.5.0
-binaries predate the database lifetime fixes.
-See the [pinned runtime build instructions](docs/runtime.md).
+Use [Kujo 1.11.0](docs/runtime.md) for bounded paging and native database lifetime fixes.
 
 ```bash
 git clone https://github.com/kujolang/storydesk.git

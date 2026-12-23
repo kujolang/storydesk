@@ -1,6 +1,6 @@
 [package]
 name = "storydesk"
-version = "0.3.0"
+version = "0.3.1"
 description = "Kujo-native editorial control desk for planning, assignments, handoffs, and review queues"
 license = "MIT"
 authors = ["Kujolang <contact@kujolang.ai>"]
@@ -12,7 +12,7 @@ readme = "README.md"
 cli = "storydesk.kujo"
 
 [kujo]
-minimum_version = "1.5.0"
+minimum_version = "1.11.0"
 entry = "storydesk.kujo"
 sources = ["."]
 includes = ["README.md", "LICENSE", "CHANGELOG.md", "SECURITY.md", "VERSION", "kujo.toml", "bin", "docs", "examples", "fixtures", "schemas", "scripts", "tests"]
@@ -23,7 +23,7 @@ excludes = [".git", ".storydesk", ".kennel_tmp", "kennel_packages", "node_module
 [scripts]
 verify = "bash scripts/validate.sh"
 
-# The version floor does not replace the source-pinned runtime contract.
+# Official Kujo release tested in CI.
 [package.metadata]
-runtime_revision = "58c087b5d7af2a05d5d9fd2ad26a5a533044c5f6"
+runtime_revision = "82c79a67849d8b8c1ddf6998df3a64dea2c7aadc"
 runtime_requirements = "README.md"

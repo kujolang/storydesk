@@ -1,19 +1,10 @@
 # Runtime requirement
 
-StoryDesk requires Kujo source revision
-`58c087b5d7af2a05d5d9fd2ad26a5a533044c5f6` (version 1.5.0 development line).
-The released 1.5.0 binaries predate these native database-lifetime fixes.
-CI builds this exact revision with its lockfile on Linux, macOS and Windows.
+Install the [Kujo 1.11.0 release](https://github.com/kujolang/kujo/releases/tag/v1.11.0) for your platform and verify its checksum.
+CI installs the same release on Linux, macOS and Windows.
 
-Build a separate runtime checkout, then point the launcher at it:
-
-```bash
-git clone https://github.com/kujolang/kujo.git /your/runtime/kujo
-git -C /your/runtime/kujo checkout 58c087b5d7af2a05d5d9fd2ad26a5a533044c5f6
-cargo build --locked --release --manifest-path /your/runtime/kujo/Cargo.toml
-export KUJO_BIN=/your/runtime/kujo/target/release/kujo
-bash scripts/validate.sh
-```
+    export KUJO_BIN=/absolute/path/to/kujo
+    bash scripts/validate.sh
 
 Use `kujo.exe` on Windows. The runtime upgrade does not migrate or rewrite
 StoryDesk records, metadata, checkpoints, or databases. It supplies native
@@ -22,15 +13,8 @@ back to an unbounded directory listing. Earlier StoryDesk commits retain their
 original runtime requirement. Do not assume a version string alone proves the
 required capability; use the pinned build and repository verification gate.
 
-CI caches only the successfully built executable, keyed by operating system,
-architecture, exact Kujo source revision and Rust compiler fingerprint. There
-are no partial restore keys; a changed source or compiler rebuilds the runtime.
-All StoryDesk tests still run on cache hits. Increment the `kujo-runtime-v1`
-cache namespace when changing build flags or platform ABI assumptions; a miss
-rebuilds from the pinned source and lockfile.
-
 `db_close` releases native resources and invalidates every retained alias. Repeated
 close remains successful. StoryDesk fixtures use that runtime contract directly;
 no reference-clearing workaround is needed. A regression test keeps aliases alive,
 checks use-after-close rejection, and deletes the SQLite file immediately. CI runs
-this test on Linux, macOS and Windows. See the [upstream contract](https://github.com/kujolang/kujo/blob/58c087b5d7af2a05d5d9fd2ad26a5a533044c5f6/docs/DATABASE_LIFECYCLE.md).
+this test on Linux, macOS and Windows. See the [upstream contract](https://github.com/kujolang/kujo/blob/82c79a67849d8b8c1ddf6998df3a64dea2c7aadc/docs/DATABASE_LIFECYCLE.md).

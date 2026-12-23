@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-23
 
+- Verify compatibility with Kujo 1.11.0 and run CI against the checksum-verified release.
 - Keep exports and packet checkpoints out of managed state, and prevent report output from replacing its own checkpoint.
 
 - Verify content hashes and record types on SQLite listings, and reject linked database sidecars.
